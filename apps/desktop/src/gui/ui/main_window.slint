@@ -4517,7 +4517,7 @@ export component MainWindow inherits Window {
                         clicked => { root.open-download(); root.about-open = false; root.update-open = true; }
                         about-update-button-metrics := Text { visible: false; text: root.update-action-text; font-size: 12px; }
                     }
-                    SettingsButton {
+                    if false: SettingsButton {
                         width: max(116px, check-button-metrics.preferred-width + 24px);
                         text: UiStrings.check-for-updates;
                         enabled: root.update-check-status != UpdateCheckStatus.checking;

@@ -228,6 +228,7 @@ jobs:
   # macOS
   build-macos:
     name: Build on macOS
+    if: false
     needs: prepare-version
     runs-on: ${{ matrix.runner }}
     env:
@@ -401,6 +402,7 @@ jobs:
   # iOS (also available as a standalone workflow)
   build-ios:
     name: Build iOS
+    if: false
     uses: ./.github/workflows/build-ios.yml
     with:
       patch: ${{ inputs.patch || '0' }}
@@ -410,6 +412,7 @@ jobs:
   # Android (also available as a standalone workflow)
   build-android:
     name: Build Android
+    if: false
     uses: ./.github/workflows/build-android.yml
     with:
       patch: ${{ inputs.patch || '0' }}
@@ -419,6 +422,7 @@ jobs:
   # HarmonyOS PC and phone/tablet (also available as a standalone workflow)
   build-harmony:
     name: Build HarmonyOS
+    if: false
     uses: ./.github/workflows/build-harmony.yml
     permissions:
       contents: read

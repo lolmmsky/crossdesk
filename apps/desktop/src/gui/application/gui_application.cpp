@@ -121,7 +121,6 @@
 #include <minirtc.h>
 #include "ui/announcement_text.h"
 #include "ui/model_update.h"
-#include "ui/release_notes_text.h"
 #include "ui/ui_localization.h"
 #include "ui/ui_theme.h"
 #include "update_checker.h"
@@ -1860,7 +1859,7 @@ int GuiApplication::Run(bool login_launch) {
 #endif
   InitializeModules();
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION,
-      [this] { return CheckUpdateViaProxy(config_center_->GetUpdateProxy()); });
+      []() -> UpdateCheckResult { return UpdateCheckError::Failed; });
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
 #endif
@@ -2143,9 +2142,7 @@ void GuiApplication::InitializeUi() {
     LOG_WARN("Could not install the window keyboard message hook");
   }
 #endif
-  const auto last_presented = config_center_->GetLastPresentedRelease();
-  ui_->main->set_release_welcome_pending(
-      last_presented.empty() || IsNewerVersion(last_presented, CROSSDESK_VERSION));
+  ui_->main->set_release_welcome_pending(false);
 #if defined(__APPLE__)
   SetMacStreamImmersiveFullscreen(config_center_->IsMacosImmersiveFullscreenEnabled());
   ui_->video_scheduler.Start([this](double queued_ms) {
@@ -3053,42 +3050,9 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     if (updater_ && updater_->busy()) updater_->Cancel();
 #endif
   });
-  main->on_open_manual_download([this] {
-    const auto& latest = update_checker_->latest();
-    OpenUrl(latest && !latest->download_url.empty() ? latest->download_url
-                                                   : "https://crossdesk.cn");
-  });
-  main->on_open_download([this, main] {
-#if CROSSDESK_HAS_UPDATER
-    const auto& latest = update_checker_->latest();
-    if (updater_ && updater_->busy()) return;
-    if (updater_ && latest && updater_->Available(latest->update_envelope)) {
-      main->set_about_open(false);
-      main->set_update_open(true);
-      main->set_update_confirm_open(true);
-      return;
-    }
-#endif
-    main->invoke_open_manual_download();
-  });
-  main->on_confirm_update([this, main] {
-    if (!main->get_update_confirm_open()) return;
-    for (const auto& window : {ui_->main, ui_->wall})
-      window->set_update_confirm_open(false);
-#if CROSSDESK_HAS_UPDATER
-    const auto& latest = update_checker_->latest();
-    if (!updater_ || updater_->busy() || !latest ||
-        !updater_->Available(latest->update_envelope)) return;
-    updater_->Start(latest->update_envelope, config_center_->GetUpdateProxy());
-    // Disable both windows immediately, before the next polling tick.
-    for (const auto& window : {ui_->main, ui_->wall}) {
-      window->set_update_install_busy(updater_->busy());
-      window->set_update_install_failed(
-          updater_->state() == updater::Controller::State::Failed);
-      window->set_update_install_status("");
-    }
-#endif
-  });
+  main->on_open_manual_download([] {});
+  main->on_open_download([] {});
+  main->on_confirm_update([] {});
   about::Populate(ui_->Window(gallery_window));
   main->on_open_about_link([this](slint::SharedString url) {
     const std::string link(url);
@@ -3131,10 +3095,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
       LOG_WARN("Could not persist the displayed release version");
     }
   });
-  main->on_check_for_updates([this] {
-    update_checker_->RequestCheck();
-    SyncMainWindow();
-  });
+  main->on_check_for_updates([] {});
   main->on_connection_cancel([this] {
     DisconnectSession(ui_->connection_dialog_remote_id);
     re_enter_remote_id_ = true;
@@ -4306,61 +4267,7 @@ void GuiApplication::Tick() {
 }
 
 void GuiApplication::PollUpdateCheck() {
-#if CROSSDESK_HAS_UPDATER
-  if (updater_) {
-    // The event loop is running and initialization has completed.
-    static bool startup_confirmed = false;
-    if (!startup_confirmed) {
-      updater_->ConfirmStartup();
-      startup_confirmed = true;
-    }
-    if (updater_->Poll()) {
-      exit_ = true;
-      return;
-    }
-    const auto& latest = update_checker_->latest();
-    const bool can_install = latest && updater_->Available(latest->update_envelope);
-    const bool failed = updater_->state() == updater::Controller::State::Failed;
-    const int language = localization::detail::ClampLanguageIndex(localization_language_index_);
-    std::string status;
-    if (updater_->busy()) {
-      status = localization::update_preparing[language];
-      if (updater_->state() == updater::Controller::State::Downloading)
-        status += " " + std::to_string(updater_->progress()) + "%";
-    } else if (failed) {
-      status = (can_install ? localization::update_install_failed[language]
-                            : localization::update_install_failed_manual[language]) +
-               "\n" + updater_->error();
-    }
-    for (const auto& main : {ui_->main, ui_->wall}) {
-      main->set_update_install_available(can_install);
-      main->set_update_install_busy(updater_->busy());
-      main->set_update_install_failed(failed);
-      main->set_update_install_status(UiText(status));
-    }
-  }
-#endif
-  // The first tick runs after show()/event-loop startup. Poll never waits for
-  // networking and all application/model changes remain on this UI thread.
-  if (!update_checker_->Poll() ||
-      (update_checker_->status() != UpdateChecker::Status::Available &&
-       update_checker_->status() != UpdateChecker::Status::UpToDate)) {
-    return;
-  }
-  const auto& info = *update_checker_->latest();
-  latest_version_ = "v" + info.version;
-  release_name_ = info.release_name;
-  release_notes_ = info.release_notes;
-  release_date_ = info.release_date;
-  update_available_ = update_checker_->update_available();
-  std::vector<ui::ReleaseNoteBlock> blocks;
-  for (const auto& parsed : release_notes_text::Parse(release_notes_)) {
-    ui::ReleaseNoteBlock block;
-    block.content = parsed.content;
-    block.section_gap = parsed.section_gap;
-    blocks.push_back(std::move(block));
-  }
-  ui_->release_note_blocks_model->set_vector(std::move(blocks));
+  update_available_ = false;
 }
 
 void GuiApplication::ShareLocalCursorState() {
@@ -5140,27 +5047,8 @@ void GuiApplication::SyncMainWindow() {
     main->set_server_restarting(IdConnectionsAllowed() && server_restarting);
     main->set_signal_tls_error(signal_status_ ==
                                     MiniRtcSignalTlsCertError);
-    main->set_update_available(update_available_);
-    switch (update_checker_->status()) {
-      case UpdateChecker::Status::Idle:
-        main->set_update_check_status(ui::UpdateCheckStatus::Idle);
-        break;
-      case UpdateChecker::Status::Checking:
-        main->set_update_check_status(ui::UpdateCheckStatus::Checking);
-        break;
-      case UpdateChecker::Status::UpToDate:
-        main->set_update_check_status(ui::UpdateCheckStatus::UpToDate);
-        break;
-      case UpdateChecker::Status::Available:
-        main->set_update_check_status(ui::UpdateCheckStatus::Available);
-        break;
-      case UpdateChecker::Status::Failed:
-        main->set_update_check_status(ui::UpdateCheckStatus::Failed);
-        break;
-      case UpdateChecker::Status::CertificateError:
-        main->set_update_check_status(ui::UpdateCheckStatus::CertificateError);
-        break;
-    }
+    main->set_update_available(false);
+    main->set_update_check_status(ui::UpdateCheckStatus::Idle);
     main->set_current_version(CROSSDESK_VERSION);
     main->set_latest_version(UiText(latest_version_));
     main->set_release_name(UiText(release_name_));
@@ -6411,7 +6299,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   std::optional<bool> lock_policy;
   bool other_controllers = false;
   bool lock_pending = false;
-  bool remote_update_available = false;
   std::optional<bool> remote_service_available;
   bool wayland_share_ended = false;
   std::string remote_version;
@@ -6426,13 +6313,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     remote_service_available = props->remote_service_available_;
     if (props->net_traffic_stats_button_pressed_) remote_version = props->remote_app_version_;
     wayland_share_ended = props->wayland_share_ended_;
-    // Wait for host_info: a version still in transit is not a legacy peer.
-    if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
-      remote_update_available = props->remote_app_version_.empty() ||
-          (update_checker_->latest() &&
-           AvailableAppUpdate(props->remote_app_version_,
-                              *update_checker_->latest()).has_value());
-    }
   }
   stream->set_automatic_disconnect_lock(lock_policy == true);
   stream->set_manual_disconnect_lock(lock_policy == false && !props->view_only_);
@@ -6446,7 +6326,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_disconnect_lock_failed(true);
     stream->invoke_open_disconnect_menu();
   }
-  stream->set_remote_update_visible(remote_update_available);
+  stream->set_remote_update_visible(false);
 #ifndef __OHOS__
   const bool game_mouse_available = visible && props->relative_mouse_supported_ &&
       props->control_mouse_ && !props->view_only_ &&

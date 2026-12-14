@@ -282,7 +282,7 @@ class ConfigCenter {
   std::atomic<PrivacyScreenMode> privacy_screen_mode_{kDefaultPrivacyScreenMode};
 #endif
 #ifdef __APPLE__
-  std::atomic<bool> auto_virtual_display_{true};
+  std::atomic<bool> auto_virtual_display_{false};
   std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};

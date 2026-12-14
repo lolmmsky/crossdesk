@@ -333,7 +333,7 @@ int ConfigCenter::Load(LoadMode mode) {
   privacy_local_unlock_allowed_.store(
       ini_->GetBoolValue(section_, "privacy_local_unlock_allowed", true));
 #ifdef __APPLE__
-  auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", true));
+  auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", false));
   macos_immersive_fullscreen_.store(ini_->GetBoolValue(section_, "macos_immersive_fullscreen", true));
 #endif
 #if defined(_WIN32) || defined(__APPLE__)

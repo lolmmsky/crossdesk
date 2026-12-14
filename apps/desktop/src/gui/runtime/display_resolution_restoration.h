@@ -21,6 +21,7 @@ namespace crossdesk {
 class DisplayResolutionRestoration {
 public:
   using Restore = std::function<bool()>;
+  static constexpr unsigned kDefaultMaxRestoreFailures = 5;
 
   template <typename Capture, typename Change>
   bool Apply(const std::string &key, Capture capture, Change change) {
@@ -33,19 +34,24 @@ public:
       return false;
     // Save before changing anything, including a failed change whose native
     // rollback might fail. Subsequent requests never replace this baseline.
-    originals_.emplace(key, std::move(restore));
+    originals_.emplace(key, Entry{std::move(restore), 0});
     const bool accepted = change();
-    if (!accepted && originals_.at(key)())
+    if (!accepted && originals_.at(key).restore())
       originals_.erase(key);
     return accepted;
   }
 
-  bool RestoreAll() {
+  bool RestoreAll(unsigned max_failures = kDefaultMaxRestoreFailures) {
     for (auto it = originals_.begin(); it != originals_.end();) {
-      if (it->second())
+      if (it->second.restore()) {
         it = originals_.erase(it);
-      else
+      } else if (max_failures > 0 && ++it->second.failures >= max_failures) {
+        // Drop permanently unreachable displays (e.g. retired virtual screens
+        // or unplugged monitors) instead of retrying forever.
+        it = originals_.erase(it);
+      } else {
         ++it;
+      }
     }
     return originals_.empty();
   }
@@ -53,7 +59,12 @@ public:
   bool Empty() const { return originals_.empty(); }
 
 private:
-  std::map<std::string, Restore> originals_;
+  struct Entry {
+    Restore restore;
+    unsigned failures = 0;
+  };
+
+  std::map<std::string, Entry> originals_;
 };
 
 } // namespace crossdesk

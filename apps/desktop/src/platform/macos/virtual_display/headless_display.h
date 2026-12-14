@@ -29,6 +29,7 @@ class MacHeadlessDisplay {
   CFTypeRef display_ = nullptr;
   std::chrono::steady_clock::time_point next_check_{};
   std::chrono::steady_clock::time_point release_after_{};
+  std::chrono::steady_clock::time_point headless_since_{};
 };
 
 // Caller owns the returned display until CFRelease.

@@ -127,10 +127,12 @@ void MacHeadlessDisplay::Release() {
     LOG_INFO("Retiring macOS headless virtual display");
   }
   next_check_ = {};
+  headless_since_ = {};
 }
 
 void MacHeadlessDisplay::Update(bool enabled, bool capturing, int frame_rate) {
   if (!enabled) {
+    headless_since_ = {};
     if (!capturing) Release();
     return;
   }
@@ -150,12 +152,14 @@ void MacHeadlessDisplay::Update(bool enabled, bool capturing, int frame_rate) {
     if (id == owned_id) {
       owned_online = true;
     } else if (!IsSystemPlaceholder(id)) {
+      headless_since_ = {};
       // Retain the negotiated stream until the final controller disconnects.
       if (owned && !capturing) Release();
       return;
     }
   }
   if (owned_online) {
+    headless_since_ = {};
     const int refresh = std::max(60, frame_rate);
     CGDisplayModeRef current = CGDisplayCopyDisplayMode(owned_id);
     if (current) {
@@ -169,6 +173,15 @@ void MacHeadlessDisplay::Update(bool enabled, bool capturing, int frame_rate) {
     return;
   }
   if (owned) Release();
+  // Require continuous display absence before creating a virtual screen so
+  // external monitor wake / DP-HDMI retrain blinks never hijack the desktop.
+  constexpr auto kHeadlessGrace = std::chrono::seconds(10);
+  if (headless_since_ == std::chrono::steady_clock::time_point{}) {
+    headless_since_ = now;
+    return;
+  }
+  if (now - headless_since_ < kHeadlessGrace) return;
+  headless_since_ = {};
   @autoreleasepool {
     CDVirtualDisplay* screen = CreateDisplay();
     if (screen) {
